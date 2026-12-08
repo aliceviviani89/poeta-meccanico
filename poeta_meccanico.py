@@ -1,9 +1,9 @@
 import pandas as pd
 import streamlit as st
-from datetime import date
-import json
-import urllib.request
-import urllib.parse
+from datetime import date, datetime
+import requests
+import base64
+import io
 
 # ---------------------------------------------------------
 # HELPER PER RECUPERO SICURO DI ST.SECRETS
@@ -13,88 +13,6 @@ def safe_get_secret(key: str, default: str = "") -> str:
         return st.secrets.get(key, default)
     except Exception:
         return default
-
-# ---------------------------------------------------------
-# IMPORT DEFENSIVO SUPABASE (FALLBACK SE NON INSTALLATO)
-# ---------------------------------------------------------
-try:
-    from supabase import create_client, Client
-except (ImportError, ModuleNotFoundError):
-    # Definizione di un client fallback HTTP nativo se la libreria 'supabase' non è presente
-    class DummyResponse:
-        def __init__(self, data):
-            self.data = data
-
-    class SupabaseQueryBuilder:
-        def __init__(self, url: str, key: str, table_name: str):
-            self.url = url
-            self.key = key
-            self.table_name = table_name
-            self.endpoint = f"{url.rstrip('/')}/rest/v1/{table_name}" if url else ""
-            self.headers = {
-                "apikey": key,
-                "Authorization": f"Bearer {key}",
-                "Content-Type": "application/json",
-                "Prefer": "return=representation"
-            }
-            self.params = {}
-            self.method = "GET"
-            self.payload = None
-
-        def select(self, columns="*"):
-            self.params["select"] = columns
-            return self
-
-        def order(self, column, desc=False):
-            direction = "desc" if desc else "asc"
-            self.params["order"] = f"{column}.{direction}"
-            return self
-
-        def eq(self, column, value):
-            self.params[column] = f"eq.{value}"
-            return self
-
-        def insert(self, payload):
-            self.method = "POST"
-            self.payload = payload
-            return self
-
-        def update(self, payload):
-            self.method = "PATCH"
-            self.payload = payload
-            return self
-
-        def delete(self):
-            self.method = "DELETE"
-            return self
-
-        def execute(self):
-            if not self.endpoint:
-                return DummyResponse([])
-            query_string = urllib.parse.urlencode(self.params)
-            full_url = f"{self.endpoint}?{query_string}" if query_string else self.endpoint
-            data_bytes = json.dumps(self.payload).encode('utf-8') if self.payload is not None else None
-            req = urllib.request.Request(full_url, data=data_bytes, headers=self.headers, method=self.method)
-            try:
-                with urllib.request.urlopen(req) as resp:
-                    resp_data = resp.read().decode('utf-8')
-                    parsed = json.loads(resp_data) if resp_data else []
-                    if isinstance(parsed, dict):
-                        parsed = [parsed]
-                    return DummyResponse(parsed)
-            except Exception as e:
-                raise RuntimeError(f"Errore di connessione Supabase: {e}")
-
-    class Client:
-        def __init__(self, url: str, key: str):
-            self.url = url
-            self.key = key
-
-        def table(self, name: str):
-            return SupabaseQueryBuilder(self.url, self.key, name)
-
-    def create_client(url: str, key: str) -> Client:
-        return Client(url, key)
 
 # ---------------------------------------------------------
 # AUTENTICAZIONE E PROTEZIONE CON PASSWORD
@@ -118,35 +36,95 @@ if not st.session_state.authenticated:
     st.stop()
 
 # ---------------------------------------------------------
-# DATABASE SETUP SUPABASE
+# CONFIGURAZIONE GITHUB STORAGE (CSV)
 # ---------------------------------------------------------
-SUPABASE_URL = safe_get_secret("SUPABASE_URL", "")
-SUPABASE_KEY = safe_get_secret("SUPABASE_KEY", "")
+GITHUB_REPO = safe_get_secret("GITHUB_REPO", "")
+GITHUB_TOKEN = safe_get_secret("GITHUB_TOKEN", "")
+FILE_PATH = "officina_bus.csv"
 
-@st.cache_resource
-def init_supabase() -> Client:
-    return create_client(SUPABASE_URL, SUPABASE_KEY)
+DEFAULT_COLUMNS = [
+    "id", "numero_vettura", "date_esecuzione", "lavoro_eseguito", 
+    "con_chi", "assegnato_da", "stato", "note_stato", "created_at"
+]
 
-supabase = init_supabase()
-TABLE_NAME = "interventi_bus"
+def get_github_headers() -> dict:
+    return {
+        "Authorization": f"Bearer {GITHUB_TOKEN}",
+        "Accept": "application/vnd.github.v3+json"
+    }
 
-# Helper queries
 def load_all_interventi() -> pd.DataFrame:
+    if not GITHUB_REPO or not GITHUB_TOKEN:
+        st.error("Configurazione GitHub mancante! Verificare GITHUB_REPO e GITHUB_TOKEN in st.secrets.")
+        return pd.DataFrame(columns=DEFAULT_COLUMNS)
+    
+    url = f"https://api.github.com/repos/{GITHUB_REPO}/contents/{FILE_PATH}"
     try:
-        response = supabase.table(TABLE_NAME).select("*").order("id", desc=True).execute()
-        df = pd.DataFrame(response.data)
-        if df.empty:
-            return pd.DataFrame(columns=[
-                "id", "numero_vettura", "date_esecuzione", "lavoro_eseguito", 
-                "con_chi", "assegnato_da", "stato", "note_stato", "created_at"
-            ])
-        return df
+        response = requests.get(url, headers=get_github_headers(), timeout=10)
+        if response.status_code == 200:
+            data = response.json()
+            content_decoded = base64.b64decode(data["content"]).decode("utf-8")
+            if not content_decoded.strip():
+                return pd.DataFrame(columns=DEFAULT_COLUMNS)
+            
+            df = pd.read_csv(io.StringIO(content_decoded))
+            for col in DEFAULT_COLUMNS:
+                if col not in df.columns:
+                    df[col] = ""
+            
+            # Ordinamento decrescente per ID
+            if "id" in df.columns and not df.empty:
+                df["id"] = pd.to_numeric(df["id"], errors="coerce").fillna(0).astype(int)
+                df = df.sort_values(by="id", ascending=False).reset_index(drop=True)
+            return df
+        elif response.status_code == 404:
+            # Se il file non esiste ancora sul repository
+            return pd.DataFrame(columns=DEFAULT_COLUMNS)
+        else:
+            st.error(f"Errore lettura da GitHub ({response.status_code}): {response.text}")
+            return pd.DataFrame(columns=DEFAULT_COLUMNS)
     except Exception as e:
-        st.error(f"Errore durante il caricamento dei dati da Supabase: {e}")
-        return pd.DataFrame(columns=[
-            "id", "numero_vettura", "date_esecuzione", "lavoro_eseguito", 
-            "con_chi", "assegnato_da", "stato", "note_stato", "created_at"
-        ])
+        st.error(f"Errore durante il caricamento dei dati da GitHub: {e}")
+        return pd.DataFrame(columns=DEFAULT_COLUMNS)
+
+def save_all_interventi(df: pd.DataFrame) -> bool:
+    if not GITHUB_REPO or not GITHUB_TOKEN:
+        st.error("Configurazione GitHub mancante! Impossibile salvare.")
+        return False
+
+    url = f"https://api.github.com/repos/{GITHUB_REPO}/contents/{FILE_PATH}"
+    
+    # Recupero eventuale SHA per l'aggiornamento
+    sha = None
+    try:
+        resp_get = requests.get(url, headers=get_github_headers(), timeout=10)
+        if resp_get.status_code == 200:
+            sha = resp_get.json().get("sha")
+    except Exception:
+        pass
+
+    csv_buffer = io.StringIO()
+    df.to_csv(csv_buffer, index=False)
+    content_bytes = csv_buffer.getvalue().encode("utf-8")
+    content_b64 = base64.b64encode(content_bytes).decode("utf-8")
+
+    payload = {
+        "message": "Aggiornamento registro interventi officina_bus.csv via App Streamlit",
+        "content": content_b64
+    }
+    if sha:
+        payload["sha"] = sha
+
+    try:
+        resp_put = requests.put(url, headers=get_github_headers(), json=payload, timeout=10)
+        if resp_put.status_code in [200, 201]:
+            return True
+        else:
+            st.error(f"Errore salvataggio su GitHub ({resp_put.status_code}): {resp_put.text}")
+            return False
+    except Exception as e:
+        st.error(f"Errore di connessione GitHub durante il salvataggio: {e}")
+        return False
 
 def get_unique_values(column_name: str) -> list:
     df = load_all_interventi()
@@ -236,23 +214,33 @@ with tab1:
         elif not assegnato_da.strip():
             st.error("Inserire chi ha assegnato il compito.")
         else:
+            df_all = load_all_interventi()
+            
+            # Calcolo ID incremento
+            if not df_all.empty and "id" in df_all.columns:
+                max_id = pd.to_numeric(df_all["id"], errors="coerce").fillna(0).max()
+                new_id = int(max_id) + 1
+            else:
+                new_id = 1
+                
             stringa_date = ", ".join(st.session_state.nuove_date)
-            payload = {
+            new_row = {
+                "id": new_id,
                 "numero_vettura": vettura.strip(),
                 "date_esecuzione": stringa_date,
                 "lavoro_eseguito": descrizione.strip(),
                 "con_chi": esecutori.strip(),
                 "assegnato_da": assegnato_da.strip(),
                 "stato": stato,
-                "note_stato": note_stato.strip()
+                "note_stato": note_stato.strip(),
+                "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             }
-            try:
-                supabase.table(TABLE_NAME).insert(payload).execute()
+            
+            df_updated = pd.concat([pd.DataFrame([new_row]), df_all], ignore_index=True)
+            if save_all_interventi(df_updated):
                 st.session_state.nuove_date = []
-                st.success("✅ Intervento salvato con successo su Supabase!")
+                st.success("✅ Intervento salvato con successo su GitHub!")
                 st.rerun()
-            except Exception as e:
-                st.error(f"Errore durante il salvataggio: {e}")
 
 # ---------------------------------------------------------
 # TAB 2: REGISTRO & RICERCA
@@ -297,7 +285,7 @@ with tab2:
         st.subheader(f"Risultati ({len(df_filtered)} interventi trovati)")
         
         # Display Tabella
-        cols_to_show = [c for c in ["id", "numero_vettura", "date_esecuzione", "lavoro_eseguito", "con_chi", "assegnato_da", "stato", "note_stato", "created_at"] if c in df_filtered.columns]
+        cols_to_show = [c for c in DEFAULT_COLUMNS if c in df_filtered.columns]
         
         st.dataframe(
             df_filtered[cols_to_show],
@@ -352,15 +340,13 @@ with tab2:
                 )
                 
                 if st.button("Aggiorna Stato & Note"):
-                    try:
-                        supabase.table(TABLE_NAME).update({
-                            "stato": nuovo_stato,
-                            "note_stato": nuove_note.strip()
-                        }).eq("id", id_selezionato).execute()
-                        st.success("Stato e note aggiornati!")
-                        st.rerun()
-                    except Exception as e:
-                        st.error(f"Errore durante l'aggiornamento: {e}")
+                    idx_match = df_all.index[df_all["id"] == id_selezionato].tolist()
+                    if idx_match:
+                        df_all.loc[idx_match[0], "stato"] = nuovo_stato
+                        df_all.loc[idx_match[0], "note_stato"] = nuove_note.strip()
+                        if save_all_interventi(df_all):
+                            st.success("Stato e note aggiornati!")
+                            st.rerun()
 
             with m_col2:
                 nuova_data_agg = st.date_input("Aggiungi Data di lavorazione", value=date.today(), key="add_date_edit")
@@ -371,14 +357,13 @@ with tab2:
                     if nuova_d_str not in date_attuali:
                         date_attuali.append(nuova_d_str)
                         nuova_stringa_date = ", ".join(date_attuali)
-                        try:
-                            supabase.table(TABLE_NAME).update({
-                                "date_esecuzione": nuova_stringa_date
-                            }).eq("id", id_selezionato).execute()
-                            st.success("Data aggiunta con successo!")
-                            st.rerun()
-                        except Exception as e:
-                            st.error(f"Errore durante l'aggiunta della data: {e}")
+                        
+                        idx_match = df_all.index[df_all["id"] == id_selezionato].tolist()
+                        if idx_match:
+                            df_all.loc[idx_match[0], "date_esecuzione"] = nuova_stringa_date
+                            if save_all_interventi(df_all):
+                                st.success("Data aggiunta con successo!")
+                                st.rerun()
                     else:
                         st.warning("Data già presente.")
 
@@ -386,12 +371,10 @@ with tab2:
                 st.write("")
                 st.write("")
                 if st.button("🗑️ ELIMINA INTERVENTO", type="primary"):
-                    try:
-                        supabase.table(TABLE_NAME).delete().eq("id", id_selezionato).execute()
+                    df_all = df_all[df_all["id"] != id_selezionato]
+                    if save_all_interventi(df_all):
                         st.warning("Intervento eliminato!")
                         st.rerun()
-                    except Exception as e:
-                        st.error(f"Errore durante l'eliminazione: {e}")
 
 # ---------------------------------------------------------
 # TAB 3: RIEPILOGO OFFICINA
