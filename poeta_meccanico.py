@@ -6,6 +6,15 @@ import urllib.request
 import urllib.parse
 
 # ---------------------------------------------------------
+# HELPER PER RECUPERO SICURO DI ST.SECRETS
+# ---------------------------------------------------------
+def safe_get_secret(key: str, default: str = "") -> str:
+    try:
+        return st.secrets.get(key, default)
+    except Exception:
+        return default
+
+# ---------------------------------------------------------
 # IMPORT DEFENSIVO SUPABASE (FALLBACK SE NON INSTALLATO)
 # ---------------------------------------------------------
 try:
@@ -97,8 +106,8 @@ if not st.session_state.authenticated:
     st.title("🔒 Accesso Officina Bus")
     password_input = st.text_input("Inserisci la password di accesso:", type="password")
     
-    # Recupera password da st.secrets con fallback locale
-    target_password = st.secrets.get("APP_PASSWORD", "officina123")
+    # Recupera password da st.secrets con fallback sicuro
+    target_password = safe_get_secret("APP_PASSWORD", "officina123")
     
     if st.button("Accedi"):
         if password_input == target_password:
@@ -111,8 +120,8 @@ if not st.session_state.authenticated:
 # ---------------------------------------------------------
 # DATABASE SETUP SUPABASE
 # ---------------------------------------------------------
-SUPABASE_URL = st.secrets.get("SUPABASE_URL", "")
-SUPABASE_KEY = st.secrets.get("SUPABASE_KEY", "")
+SUPABASE_URL = safe_get_secret("SUPABASE_URL", "")
+SUPABASE_KEY = safe_get_secret("SUPABASE_KEY", "")
 
 @st.cache_resource
 def init_supabase() -> Client:
