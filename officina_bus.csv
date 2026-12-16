@@ -1,5 +1,5 @@
 id,numero_vettura,date_esecuzione,lavoro_eseguito,con_chi,assegnato_da,stato,note_stato,created_at
-8,1914,14/12/2026,Mp 480000,Io,Angeli,In corso,,2026-12-16 12:01:44
+8,1914,"14/12/2026, 16/12/2026",Mp 480000,Io,Angeli,In corso,,2026-12-16 12:01:44
 7,1861,15/12/2026,Sostituzione batterie,Io,Angeli,Completato,,2026-12-15 09:18:21
 6,2701,14/12/2026,Cp 10000 con sostituzione filtro essiccatore,Io,Angeli,Completato,,2026-12-14 09:27:12
 5,1688,11/12/2026,Sostituito manicotto intercooler sotto radiatore,Io,Angeli,Completato,,2026-12-11 12:49:43
