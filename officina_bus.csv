@@ -1,6 +1,6 @@
 id,numero_vettura,date_esecuzione,lavoro_eseguito,con_chi,assegnato_da,stato,note_stato,created_at
 12,978,"30/12/2026, 31/12/2026",Sostituzione crociera albero e sostituzione dischi e pastiglie anteriori,"Turchetti,Bandi,Bigatton",Buonocore,Completato,"Sostituzione crociera albero e sostituzione dischi e pastiglie anteriori,più sostituzione o-ring valvola EGR prima",2026-12-30 14:26:59
-11,1977,"21/12/2026, 22/12/2026",Mp 380000,Io eDonvito,Angeli,In corso,,2026-12-21 08:44:36
+11,1977,"21/12/2026, 22/12/2026",Mp 380000,Io eDonvito,Angeli,Completato,,2026-12-21 08:44:36
 10,1873,21/12/2026,Check listi e revisione,Io,Angeli,Completato,,2026-12-21 08:43:08
 9,962,"17/12/2026, 18/12/2026",Sostituzione compressore aria,Io,Buonocore,In corso,,2026-12-17 11:07:36
 8,1914,"14/12/2026, 16/12/2026, 15/12/2026",Mp 480000,Io,Angeli,In corso,,2026-12-16 12:01:44
